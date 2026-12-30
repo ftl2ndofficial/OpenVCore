@@ -306,7 +306,7 @@ public class ModuleButton extends AbstractButton {
          this.binding = false;
       }
 
-      if (this.hovered) {
+      if (Render2DEngine.isHovered(mouseX, mouseY, this.x, this.y, this.width, this.height)) {
          if (InputConstants.isKeyDown(Module.mc.getWindow(), 261) && button == 0) {
             DialogScreen dialogScreen = new DialogScreen(
                TextureStorage.setting, "Reset module", "Are you sure you want to reset " + this.module.getName() + "?", "Yes", "No", () -> {

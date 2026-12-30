@@ -71,26 +71,22 @@ public class ThemeSelector extends AbstractButton {
       return this.paletteOpen || this.themeAlphaAnim > 0.01F;
    }
 
-   public void renderPalette(GuiGraphics context, int mouseX, int mouseY, float delta, float px, float width, float py, float height) {
+   public void renderPalette(GuiGraphics context, int mouseX, int mouseY) {
       float target = this.paletteOpen ? 1.0F : 0.0F;
       this.themeAlphaAnim = this.lerp(this.themeAlphaAnim, target, 0.15F);
       this.themeMenuAnim = this.lerp(this.themeMenuAnim, target, 0.2F);
       if (!(this.themeAlphaAnim < 0.01F) || this.paletteOpen) {
-         float offsetY = (1.0F - this.themeMenuAnim) * 10.0F;
-         float actualY = py + offsetY;
+         float actualY = this.visiblePaletteY();
          int paletteAlpha = Math.round(255.0F * HudEditor.getAlpha() * this.themeAlphaAnim);
          Color bg = Render2DEngine.injectAlpha(new Color(20, 20, 22), paletteAlpha);
-         Render2DEngine.drawClickGuiRound(Render2DEngine.toPoseStack(context.pose()), px, actualY, width, height, height / 2.0F, bg);
+         Render2DEngine.drawClickGuiRound(Render2DEngine.toPoseStack(context.pose()), this.barX, actualY, this.barWidth, this.swatchHeight, this.swatchHeight / 2.0F, bg);
          List<HudEditor.Theme> palette = HudEditor.advancecolor;
-         float swatchSize = Math.max(10.5F, height - 5.5F);
-         float spacing = 5.0F;
-         float totalWidth = palette.size() * (swatchSize + spacing) - spacing;
-         float startX = px + (width - totalWidth) / 2.0F;
-         float swatchY = actualY + (height - swatchSize) / 2.0F;
+         float swatchSize = this.swatchSize();
+         float swatchY = this.swatchY();
          float speed = 10.0F;
 
          for (int i = 0; i < palette.size(); i++) {
-            float sx = startX + i * (swatchSize + spacing);
+            float sx = this.swatchX(i);
             HudEditor.Theme theme = palette.get(i);
             boolean swatchHovered = Render2DEngine.isHovered(mouseX, mouseY, sx, swatchY, swatchSize, swatchSize);
             if (swatchHovered) {
@@ -113,6 +109,24 @@ public class ThemeSelector extends AbstractButton {
             this.drawGradientCircle(context, sx, swatchY, swatchSize / 2.0F, tl, tr, bl, br);
          }
       }
+   }
+
+   private float visiblePaletteY() {
+      return this.paletteY + (1.0F - this.themeMenuAnim) * 10.0F;
+   }
+
+   private float swatchSize() {
+      return Math.max(10.5F, this.swatchHeight - 5.5F);
+   }
+
+   private float swatchX(int index) {
+      float stride = this.swatchSize() + 5.0F;
+      float totalWidth = HudEditor.advancecolor.size() * stride - 5.0F;
+      return this.barX + (this.barWidth - totalWidth) / 2.0F + index * stride;
+   }
+
+   private float swatchY() {
+      return this.visiblePaletteY() + (this.swatchHeight - this.swatchSize()) / 2.0F;
    }
 
    private float lerp(float start, float end, float step) {
@@ -159,19 +173,19 @@ public class ThemeSelector extends AbstractButton {
 
    @Override
    public void mouseClicked(int mouseX, int mouseY, int button) {
+      if (button != 0) {
+         return;
+      }
       boolean buttonHover = Render2DEngine.isHovered(mouseX, mouseY, this.x, this.y, this.width, this.height);
       if (buttonHover) {
          this.paletteOpen = !this.paletteOpen;
-      } else {
+      } else if (this.paletteOpen) {
          List<HudEditor.Theme> palette = HudEditor.advancecolor;
-         float swatchSize = Math.max(10.5F, this.swatchHeight - 5.5F);
-         float spacing = 5.0F;
-         float totalWidth = palette.size() * (swatchSize + spacing) - spacing;
-         float startX = this.barX + (this.barWidth - totalWidth) / 2.0F;
-         float swatchY = this.paletteY + (this.swatchHeight - swatchSize) / 2.0F;
+         float swatchSize = this.swatchSize();
+         float swatchY = this.swatchY();
 
          for (int i = 0; i < palette.size(); i++) {
-            float sx = startX + i * (swatchSize + spacing);
+            float sx = this.swatchX(i);
             if (Render2DEngine.isHovered(mouseX, mouseY, sx, swatchY, swatchSize, swatchSize)) {
                this.applyTheme(i);
                return;

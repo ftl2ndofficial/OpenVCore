@@ -30,7 +30,6 @@ import vcore.utility.render.shaders.BlurProgram;
 public class ClickGUI extends Screen {
    public static List<AbstractCategory> windows;
    public static boolean anyHovered;
-   private float scrollY;
    public static boolean close = false;
    public static boolean imageDirection;
    private final SearchBar searchBar = new SearchBar();
@@ -44,7 +43,7 @@ public class ClickGUI extends Screen {
    private static final long MAX_OPEN_FRAME_TIME_MS = 22L;
    private static final float CATEGORY_GROUP_DELAY_STEP = 0.14F;
    private static final int PANEL_WIDTH = 125;
-   private static final int PANEL_HEIGHT = 280;
+   private static final float PANEL_HEIGHT = Category.PANEL_HEIGHT;
    private static final int PANEL_MARGIN = 8;
    private static final float TOP_OFFSET = 90.0F;
    private static final float BOTTOM_OFFSET = 60.0F;
@@ -54,14 +53,12 @@ public class ClickGUI extends Screen {
    private static final float MIN_GUI_SCALE = 0.2F;
    private static final float MAX_GUI_SCALE = 1.2F;
    private static final float TARGET_GAME_GUI_SCALE = 2.5F;
-   private static final float DEFAULT_PANEL_WIDTH = 125.0F;
-   private static final float DEFAULT_PANEL_HEIGHT = 280.0F;
-   private static final float DEFAULT_PANEL_SPACING = 133.0F;
    private float openProgress;
    private long lastOpenFrameTimeMs;
    private float currentGuiScale = 1.0F;
-   private float layoutOriginX;
-   private float layoutOriginY;
+   private float layoutWidth;
+   private float layoutHeight;
+   private float panelTop;
    private static ClickGUI INSTANCE = new ClickGUI();
    private static List<String> cachedInteractionHints;
 
@@ -154,50 +151,34 @@ public class ClickGUI extends Screen {
       descriptionActive = false;
       currentDescription = "";
 
-      List<Module.Category> visibleCategories = Managers.MODULE.getCategories();
-      float guiScale = this.getAdaptiveGuiScale(visibleCategories.size());
-      this.currentGuiScale = guiScale;
-      int totalWidth = Math.round(this.getAdaptiveLayoutWidth(visibleCategories.size(), guiScale));
-      int startX = (Module.mc.getWindow().getGuiScaledWidth() - totalWidth) / 2;
-      int startY = (Module.mc.getWindow().getGuiScaledHeight() - Math.round(DEFAULT_PANEL_HEIGHT * guiScale)) / 2;
-      this.layoutOriginX = startX;
-      this.layoutOriginY = startY;
       float anim = this.getOpenProgress();
       float rawAnim = this.getRawOpenProgress();
-      int i = 0;
-
-      for (AbstractCategory w : windows) {
-         float targetX = (float)i * DEFAULT_PANEL_SPACING * guiScale;
-         float targetY = 0.0F;
-         float progress = this.getCategoryOpenProgress(rawAnim, w.getName());
-         float invProgress = 1.0F - progress;
-         float offsetY = -90.0F * invProgress;
-         w.setX(targetX);
-         w.setY(targetY + offsetY);
-         i++;
+      int scaledMouseX = this.toLayout(mouseX);
+      int scaledMouseY = this.toLayout(mouseY);
+      context.pose().pushMatrix();
+      try {
+         context.pose().scale(this.currentGuiScale, this.currentGuiScale);
+         this.renderLayout(context, scaledMouseX, scaledMouseY, delta, anim, rawAnim);
+      } finally {
+         context.pose().popMatrix();
+         Render2DEngine.setGlobalAlpha(1.0F);
+         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
       }
 
-      float scaledMouseX = this.toScaledX(mouseX);
-      float scaledMouseY = this.toScaledY(mouseY);
-      if (this.scrollY != 0.0F) {
-         for (AbstractCategory window : windows) {
-            window.setModuleOffset(this.scrollY, (int)scaledMouseX, (int)scaledMouseY);
-         }
-         this.scrollY = 0.0F;
+      if (!HudElement.anyHovered && !anyHovered && GLFW.glfwGetPlatform() != 393219) {
+         Render2DEngine.setCursor(221185);
       }
+   }
 
+   private void renderLayout(GuiGraphics context, int scaledMouseX, int scaledMouseY, float delta, float anim, float rawAnim) {
       for (AbstractCategory w : windows) {
          float progress = this.getCategoryOpenProgress(rawAnim, w.getName());
-         if (!(progress <= 0.0F)) {
+         w.setY(this.panelTop - TOP_OFFSET * (1.0F - progress));
+         if (progress > 0.0F) {
             float alpha = Mth.clamp(progress, 0.0F, 1.0F);
             Render2DEngine.setGlobalAlpha(alpha);
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
-            var guiMatrices = context.pose();
-            guiMatrices.pushMatrix();
-            guiMatrices.translate(startX, startY);
-            guiMatrices.scale(guiScale, guiScale);
-            w.render(context, (int)scaledMouseX, (int)scaledMouseY, delta);
-            guiMatrices.popMatrix();
+            w.render(context, scaledMouseX, scaledMouseY, delta);
             Render2DEngine.setGlobalAlpha(1.0F);
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
          }
@@ -205,7 +186,7 @@ public class ClickGUI extends Screen {
 
       Render2DEngine.setGlobalAlpha(anim);
       RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, anim);
-      this.renderBottomBar(context, mouseX, mouseY, delta, anim);
+      this.renderBottomBar(context, scaledMouseX, scaledMouseY, delta, anim);
       Render2DEngine.setGlobalAlpha(1.0F);
       RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
       this.renderInteractionHints(Render2DEngine.toPoseStack(context.pose()));
@@ -217,40 +198,41 @@ public class ClickGUI extends Screen {
          float textHeight = FontRenderers.sf_medium.getFontHeight(currentDescription);
          float descWidth = Math.max(60.0F, textWidth + paddingX * 2.0F);
          float descHeight = textHeight + paddingY * 2.0F;
-         float descY = startY - descHeight - 10.0F;
-         float descX = (Module.mc.getWindow().getGuiScaledWidth() - descWidth) / 2.0F;
+         float descY = this.panelTop - descHeight - 10.0F;
+         float descX = (this.layoutWidth - descWidth) / 2.0F;
          float textY = descY + (descHeight - textHeight) / 2.0F + 3.0F;
          Color bg = new Color(25, 25, 28, 200);
          Render2DEngine.drawClickGuiRound(Render2DEngine.toPoseStack(context.pose()), descX, descY, descWidth, descHeight, descHeight / 2.0F, bg);
          FontRenderers.sf_medium.drawCenteredString(context.pose(), currentDescription, descX + descWidth / 2.0F, textY, Color.WHITE.getRGB());
       }
-
-      if (!HudElement.anyHovered && !anyHovered && GLFW.glfwGetPlatform() != 393219) {
-         Render2DEngine.setCursor(221185);
-      }
    }
 
    @Override
    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-      this.scrollY += (int)(verticalAmount * 15.0 * this.currentGuiScale);
+      int scaledMouseX = this.toLayout(mouseX);
+      int scaledMouseY = this.toLayout(mouseY);
+      for (AbstractCategory window : windows) {
+         if (Render2DEngine.isHovered(scaledMouseX, scaledMouseY, window.getX(), window.getY(), window.getWidth(), window.getHeight())) {
+            window.setModuleOffset((float)(verticalAmount * 15.0), scaledMouseX, scaledMouseY);
+            return true;
+         }
+      }
       return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
    }
 
    @Override
    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-      float rawMouseX = (float)event.x();
-      float rawMouseY = (float)event.y();
-      double mouseX = this.toScaledX(event.x());
-      double mouseY = this.toScaledY(event.y());
+      int mouseX = this.toLayout(event.x());
+      int mouseY = this.toLayout(event.y());
       int button = event.button();
-      if (Render2DEngine.isHovered(rawMouseX, rawMouseY, this.managerBtnX, this.managerBtnY, this.managerBtnSize, this.managerBtnSize) && button == 0) {
+      if (Render2DEngine.isHovered(mouseX, mouseY, this.managerBtnX, this.managerBtnY, this.managerBtnSize, this.managerBtnSize) && button == 0) {
          Module.mc.setScreen(new ManagerScreen(this));
          return true;
       } else {
-         this.searchBar.mouseClicked((int)mouseX, (int)mouseY, button);
-         this.themeSelector.mouseClicked((int)mouseX, (int)mouseY, button);
+         this.searchBar.mouseClicked(mouseX, mouseY, button);
+         this.themeSelector.mouseClicked(mouseX, mouseY, button);
          windows.forEach(w -> {
-            w.mouseClicked((int)mouseX, (int)mouseY, button);
+            w.mouseClicked(mouseX, mouseY, button);
             windows.forEach(w1 -> {
                if (w.dragging && w != w1) {
                   w1.dragging = false;
@@ -263,31 +245,31 @@ public class ClickGUI extends Screen {
 
    @Override
    public boolean mouseReleased(MouseButtonEvent event) {
-      double mouseX = this.toScaledX(event.x());
-      double mouseY = this.toScaledY(event.y());
+      int mouseX = this.toLayout(event.x());
+      int mouseY = this.toLayout(event.y());
       int button = event.button();
-      this.searchBar.mouseReleased((int)mouseX, (int)mouseY, button);
-      this.themeSelector.mouseReleased((int)mouseX, (int)mouseY, button);
-      windows.forEach(w -> w.mouseReleased((int)mouseX, (int)mouseY, button));
+      this.searchBar.mouseReleased(mouseX, mouseY, button);
+      this.themeSelector.mouseReleased(mouseX, mouseY, button);
+      windows.forEach(w -> w.mouseReleased(mouseX, mouseY, button));
       return super.mouseReleased(event);
    }
 
    private void renderBottomBar(GuiGraphics context, int mouseX, int mouseY, float delta, float anim) {
-      float searchWidth = Math.min(180.0F, Module.mc.getWindow().getGuiScaledWidth() - 40.0F);
+      float searchWidth = Math.min(180.0F, this.layoutWidth - 40.0F);
       float searchHeight = 20.0F;
       float searchMarginBottom = 10.0F;
       float themeButtonSize = 16.0F;
       float gap = 5.0F;
       float themeHeight = 16.0F;
       float themeMarginBottom = 40.0F;
-      float searchX = (Module.mc.getWindow().getGuiScaledWidth() - searchWidth) / 2.0F;
-      float searchY = (Module.mc.getWindow().getGuiScaledHeight() + DEFAULT_PANEL_HEIGHT * this.currentGuiScale) / 2.0F + searchMarginBottom;
+      float searchX = (this.layoutWidth - searchWidth) / 2.0F;
+      float searchY = this.panelTop + PANEL_HEIGHT + searchMarginBottom;
       float buttonX = searchX + searchWidth + gap;
       float buttonY = searchY + (searchHeight - themeButtonSize) / 2.0F;
       float themeWidth = searchWidth;
-      float paletteX = (Module.mc.getWindow().getGuiScaledWidth() - themeWidth) / 2.0F;
-      float paletteY = (Module.mc.getWindow().getGuiScaledHeight() + DEFAULT_PANEL_HEIGHT * this.currentGuiScale) / 2.0F + themeMarginBottom;
-      float bottomOffset = 60.0F * (1.0F - anim);
+      float paletteX = searchX;
+      float paletteY = this.panelTop + PANEL_HEIGHT + themeMarginBottom;
+      float bottomOffset = BOTTOM_OFFSET * (1.0F - anim);
       searchY += bottomOffset;
       buttonY += bottomOffset;
       paletteY += bottomOffset;
@@ -321,7 +303,7 @@ public class ClickGUI extends Screen {
       }
 
       if (this.themeSelector.shouldRenderPalette()) {
-         this.themeSelector.renderPalette(context, mouseX, mouseY, delta, paletteX, themeWidth, paletteY, themeHeight);
+         this.themeSelector.renderPalette(context, mouseX, mouseY);
       }
    }
 
@@ -329,9 +311,15 @@ public class ClickGUI extends Screen {
       if (Module.mc.getWindow() != null) {
          FontRenderer font = FontRenderers.sf_bold_mini;
          List<String> hints = this.getInteractionHints(font);
-         float lineHeight = font.getFontHeight("A") + 2.0F;
-         float startY = Module.mc.getWindow().getGuiScaledHeight() - 8.0F - lineHeight * hints.size();
-         float startX = 8.0F;
+         float lineHeight = font.getFontHeight("A") + HINT_LINE_GAP;
+         float startY = this.layoutHeight - HINT_MARGIN - lineHeight * hints.size();
+         float startX = HINT_MARGIN;
+         if (!Module.fullNullCheck()) {
+            float hintWidth = font.getStringWidth(hints.getLast());
+            float padding = 4.0F;
+            Render2DEngine.drawClickGuiRound(matrices, startX - padding, startY - padding,
+               hintWidth + padding * 2.0F, lineHeight * hints.size() + padding * 2.0F, 4.0F, new Color(25, 25, 28, 245));
+         }
 
          for (int i = 0; i < hints.size(); i++) {
             this.drawOutlinedHintText(matrices, font, hints.get(i), startX, startY + i * lineHeight);
@@ -387,26 +375,8 @@ public class ClickGUI extends Screen {
       }
    }
 
-   private float getAdaptiveGuiScale(int categoryCount) {
-      float gameGuiScale = Math.max(1.0F, (float)Module.mc.getWindow().getGuiScale());
-      float preferredScale = TARGET_GAME_GUI_SCALE / gameGuiScale;
-      float availableWidth = (float)Module.mc.getWindow().getGuiScaledWidth() - 16.0F;
-      float fitAllCategories = availableWidth / this.getAdaptiveLayoutWidth(categoryCount, 1.0F);
-      float availableHeight = (float)Module.mc.getWindow().getGuiScaledHeight() - BOTTOM_OFFSET - HINT_MARGIN;
-      float fitHeight = availableHeight / (DEFAULT_PANEL_HEIGHT + BOTTOM_OFFSET);
-      return Mth.clamp(Math.min(preferredScale, Math.min(fitAllCategories, fitHeight)), MIN_GUI_SCALE, MAX_GUI_SCALE);
-   }
-
-   private float getAdaptiveLayoutWidth(int categoryCount, float scale) {
-      return (float)categoryCount * DEFAULT_PANEL_SPACING * scale - (DEFAULT_PANEL_SPACING - DEFAULT_PANEL_WIDTH) * scale;
-   }
-
-   private float toScaledX(double x) {
-      return ((float)x - this.layoutOriginX) / Math.max(0.001F, this.currentGuiScale);
-   }
-
-   private float toScaledY(double y) {
-      return ((float)y - this.layoutOriginY) / Math.max(0.001F, this.currentGuiScale);
+   private int toLayout(double coordinate) {
+      return Mth.floor(coordinate / this.currentGuiScale);
    }
 
    private float getOpenProgress() {
@@ -446,7 +416,7 @@ public class ClickGUI extends Screen {
          windows.clear();
 
          for (Module.Category category : visibleCategories) {
-            Category window = new Category(category, Managers.MODULE.getModulesByCategory(category), 0.0F, 0.0F, 125.0F, 20.0F);
+            Category window = new Category(category, Managers.MODULE.getModulesByCategory(category), 0.0F, 0.0F, PANEL_WIDTH, PANEL_HEIGHT);
             window.setOpen(true);
             windows.add(window);
          }
@@ -468,21 +438,22 @@ public class ClickGUI extends Screen {
    }
 
    private void layoutWindowsAtRest() {
-      List<Module.Category> visibleCategories = Lists.newArrayList(Managers.MODULE.getCategories());
-      float guiScale = this.getAdaptiveGuiScale(visibleCategories.size());
-      this.currentGuiScale = guiScale;
-      int totalWidth = Math.round(this.getAdaptiveLayoutWidth(visibleCategories.size(), guiScale));
-      int startX = (Module.mc.getWindow().getGuiScaledWidth() - totalWidth) / 2;
-      int startY = (Module.mc.getWindow().getGuiScaledHeight() - Math.round(DEFAULT_PANEL_HEIGHT * guiScale)) / 2;
-      this.layoutOriginX = startX;
-      this.layoutOriginY = startY;
-      int i = 0;
+      var screen = Module.mc.getWindow();
+      int spacing = PANEL_WIDTH + PANEL_MARGIN;
+      int totalWidth = Math.max(1, windows.size()) * spacing - PANEL_MARGIN;
+      float preferredScale = TARGET_GAME_GUI_SCALE / Math.max(1.0F, (float)screen.getGuiScale());
+      float fitWidth = (screen.getGuiScaledWidth() - 2.0F * PANEL_MARGIN) / totalWidth;
+      float fitHeight = (screen.getGuiScaledHeight() - 2.0F * HINT_MARGIN) / (PANEL_HEIGHT + 2.0F * BOTTOM_OFFSET);
+      this.currentGuiScale = Mth.clamp(Math.min(preferredScale, Math.min(fitWidth, fitHeight)), MIN_GUI_SCALE, MAX_GUI_SCALE);
+      this.layoutWidth = screen.getGuiScaledWidth() / this.currentGuiScale;
+      this.layoutHeight = screen.getGuiScaledHeight() / this.currentGuiScale;
+      this.panelTop = (this.layoutHeight - PANEL_HEIGHT) / 2.0F;
+      float left = (this.layoutWidth - totalWidth) / 2.0F;
 
       for (AbstractCategory window : windows) {
-         window.setX((float)i * DEFAULT_PANEL_SPACING * guiScale);
-         window.setY(0.0F);
-         window.setHeight(DEFAULT_PANEL_HEIGHT * guiScale);
-         i++;
+         window.setX(left);
+         window.setY(this.panelTop);
+         left += spacing;
       }
    }
 

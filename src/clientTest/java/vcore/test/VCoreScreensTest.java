@@ -15,6 +15,8 @@ import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
@@ -36,6 +38,7 @@ import vcore.features.modules.misc.FakePlayer;
 import vcore.features.modules.render.ESP;
 import vcore.features.modules.render.HudEditor;
 import vcore.features.modules.render.TargerESP;
+import vcore.gui.clickui.AbstractButton;
 import vcore.gui.clickui.Category;
 import vcore.gui.clickui.ClickGUI;
 import vcore.gui.clickui.ManagerScreen;
@@ -86,6 +89,44 @@ public final class VCoreScreensTest implements FabricClientGameTest {
          client.resizeDisplay();
       });
       context.waitTicks(10);
+   }
+
+   private static double layoutScale(ClickGUI gui) {
+      SearchBar search = gui.getSearchBar();
+      return gui.width / (2.0 * search.getX() + search.getWidth());
+   }
+
+   private static void click(ClickGUI gui, AbstractButton target, int button) {
+      double scale = layoutScale(gui);
+      double centerX = (target.getX() + target.getWidth() / 2.0) * scale;
+      double centerY = (target.getY() + target.getHeight() / 2.0) * scale;
+      MouseButtonEvent event = new MouseButtonEvent(centerX, centerY, new MouseButtonInfo(button, 0));
+      gui.mouseClicked(event, false);
+      gui.mouseReleased(event);
+   }
+
+   private static void checkClickGui(ClickGUI gui) {
+      SearchBar search = gui.getSearchBar();
+      double scale = layoutScale(gui);
+      float right = 0.0F;
+      for (var panel : ClickGUI.windows) {
+         if (panel.getX() < right || panel.getY() < 0 || panel.getY() + panel.getHeight() > search.getY()) {
+            throw new AssertionError("Overlapping ClickGUI panel: " + panel.getName());
+         }
+         right = panel.getX() + panel.getWidth();
+      }
+      if (right * scale > gui.width || (search.getY() + search.getHeight()) * scale > gui.height) {
+         throw new AssertionError("ClickGUI extends beyond the viewport");
+      }
+      click(gui, search, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+      if (!SearchBar.listening) {
+         throw new AssertionError("Search did not receive the click");
+      }
+      click(gui, gui.getThemeSelector(), GLFW.GLFW_MOUSE_BUTTON_LEFT);
+      if (SearchBar.listening || !gui.getThemeSelector().isPaletteOpen()) {
+         throw new AssertionError("Theme button did not receive the click");
+      }
+      click(gui, gui.getThemeSelector(), GLFW.GLFW_MOUSE_BUTTON_LEFT);
    }
 
    private static void cleanTestConfigs() {
@@ -167,23 +208,20 @@ public final class VCoreScreensTest implements FabricClientGameTest {
       // ----------------------------------------------------
       System.out.println("[Step 2] Verifying ClickGUI main screen layout...");
       capture(context, ClickGUI::getClickGui, ClickGUI.class, "step2-clickgui-main", "step2_clickgui_main.png");
+      context.runOnClient(client -> checkClickGui((ClickGUI)client.screen));
 
       // ----------------------------------------------------
       // 3. ClickGUI Module Settings Expanded (Controls & Sliders)
       // ----------------------------------------------------
       System.out.println("[Step 3] Verifying ClickGUI module settings expansion...");
       context.runOnClient(client -> {
-         if (ClickGUI.windows != null) {
-            for (var window : ClickGUI.windows) {
-               if (window instanceof Category cat) {
-                  for (var btn : cat.getButtons()) {
-                     if (btn instanceof ModuleButton mb && mb.module == ModuleManager.clickGui) {
-                        mb.setOpen(true);
-                        break;
-                     }
-                  }
-               }
-            }
+         ModuleButton settings = ClickGUI.windows.stream().filter(Category.class::isInstance)
+            .flatMap(window -> ((Category)window).getButtons().stream())
+            .filter(entry -> entry instanceof ModuleButton module && module.module == ModuleManager.clickGui)
+            .map(ModuleButton.class::cast).findFirst().orElseThrow();
+         click((ClickGUI)client.screen, settings, GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+         if (!settings.isOpen()) {
+            throw new AssertionError("Right-click did not open ClickGui settings");
          }
       });
       context.waitTicks(25);
@@ -636,6 +674,9 @@ public final class VCoreScreensTest implements FabricClientGameTest {
          // ----------------------------------------------------
          System.out.println("[Steps 20-23] Verifying ClickGUI across GUI scales 1 to 4...");
          for (int scale = 1; scale <= 4; scale++) {
+            if (scale == 3) {
+               resize(context, 1600, 960);
+            }
             int currentScale = scale;
             context.runOnClient(client -> {
                client.options.guiScale().set(currentScale);
@@ -650,6 +691,12 @@ public final class VCoreScreensTest implements FabricClientGameTest {
                "step" + stepNum + "-clickgui-scale-" + scale,
                "step" + stepNum + "_clickgui_scale" + scale + ".png"
             );
+            context.runOnClient(client -> {
+               if (client.getWindow().getGuiScale() != currentScale) {
+                  throw new AssertionError("Minecraft did not apply GUI scale " + currentScale);
+               }
+               checkClickGui((ClickGUI)client.screen);
+            });
          }
 
          // ----------------------------------------------------

@@ -166,17 +166,15 @@ public class Render2DEngine {
       context.disableScissor();
    }
 
-   public static void addWindow(PoseStack stack, Render2DEngine.Rectangle r1) {
+   private static Rectangle screenBounds(PoseStack stack, float x, float y, float endX, float endY) {
       Matrix4f matrix = stack.last().pose();
-      Vector4f coord = new Vector4f(r1.x, r1.y, 0.0F, 1.0F);
-      Vector4f end = new Vector4f(r1.x1, r1.y1, 0.0F, 1.0F);
-      coord.mulTranspose(matrix);
-      end.mulTranspose(matrix);
-      float x = coord.x();
-      float y = coord.y();
-      float endX = end.x();
-      float endY = end.y();
-      Render2DEngine.Rectangle r = new Render2DEngine.Rectangle(x, y, endX, endY);
+      Vector4f start = new Vector4f(x, y, 0.0F, 1.0F).mul(matrix);
+      Vector4f end = new Vector4f(endX, endY, 0.0F, 1.0F).mul(matrix);
+      return new Rectangle(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.max(start.x, end.x), Math.max(start.y, end.y));
+   }
+
+   public static void addWindow(PoseStack stack, Render2DEngine.Rectangle r1) {
+      Rectangle r = screenBounds(stack, r1.x, r1.y, r1.x1, r1.y1);
       if (clipStack.empty()) {
          clipStack.push(r);
          beginScissor(r.x, r.y, r.x1, r.y1);
@@ -1085,21 +1083,15 @@ public class Render2DEngine {
    public static void drawCheckbox(
       PoseStack matrices, float x, float y, float width, float height, float radius, float thickness, float progress, Color color
    ) {
-      Matrix4f matrix = matrices.last().pose();
-      Vector4f topLeft = new Vector4f(x, y, 0.0F, 1.0F);
-      Vector4f bottomRight = new Vector4f(x + width, y + height, 0.0F, 1.0F);
-      topLeft.mulTranspose(matrix);
-      bottomRight.mulTranspose(matrix);
-      float transformedX = Math.min(topLeft.x(), bottomRight.x());
-      float transformedY = Math.min(topLeft.y(), bottomRight.y());
-      float transformedWidth = Math.abs(bottomRight.x() - topLeft.x());
-      float transformedHeight = Math.abs(bottomRight.y() - topLeft.y());
+      Rectangle bounds = screenBounds(matrices, x, y, x + width, y + height);
+      float transformedWidth = bounds.x1 - bounds.x;
+      float transformedHeight = bounds.y1 - bounds.y;
       if (!(transformedWidth <= 0.01F) && !(transformedHeight <= 0.01F)) {
          float scale = Math.min(transformedWidth / width, transformedHeight / height);
          BufferBuilder bb = preShaderDraw(matrices, x - 2.0F, y - 2.0F, width + 4.0F, height + 4.0F);
          CHECKBOX_SHADER.setParameters(
-            transformedX,
-            transformedY,
+            bounds.x,
+            bounds.y,
             transformedWidth,
             transformedHeight,
             radius * scale,
@@ -1177,17 +1169,24 @@ public class Render2DEngine {
    }
 
    public static void drawGuiBase(PoseStack matrices, float x, float y, float width, float height, float radius, float opacity) {
-      if (shouldBlurClickGuiComponents()) {
-         drawRoundedBlur(matrices, x, y, width, height, radius, HudEditor.getBlurColor(), 5.0F * globalAlpha, opacity);
-      } else {
-         BufferBuilder bb = preShaderDraw(matrices, x - 10.0F, y - 10.0F, width + 20.0F, height + 20.0F);
-         float finalOpacity = applyGlobalAlpha(opacity);
-         float finalAlpha = applyGlobalAlpha(1.0F);
-         HUD_SHADER.setParameters(x, y, width, height, radius, finalAlpha, finalOpacity);
-         HUD_SHADER.use();
-         BufferUploader.drawWithShader(bb.buildOrThrow());
-         endRender();
+      if (width <= 0.0F || height <= 0.0F) {
+         return;
       }
+      Rectangle bounds = screenBounds(matrices, x, y, x + width, y + height);
+      float screenWidth = bounds.x1 - bounds.x;
+      float screenHeight = bounds.y1 - bounds.y;
+      float screenRadius = radius * Math.min(screenWidth / width, screenHeight / height);
+      BufferBuilder buffer = preShaderDraw(matrices, x - 10.0F, y - 10.0F, width + 20.0F, height + 20.0F);
+      if (shouldBlurClickGuiComponents()) {
+         BLUR_PROGRAM.setParameters(bounds.x, bounds.y, screenWidth, screenHeight, screenRadius,
+            applyGlobalAlphaToColor(HudEditor.getBlurColor()), 5.0F * globalAlpha, applyGlobalAlpha(opacity));
+         BLUR_PROGRAM.use();
+      } else {
+         HUD_SHADER.setParameters(bounds.x, bounds.y, screenWidth, screenHeight, screenRadius, applyGlobalAlpha(1.0F), applyGlobalAlpha(opacity));
+         HUD_SHADER.use();
+      }
+      BufferUploader.drawWithShader(buffer.buildOrThrow());
+      endRender();
    }
 
    private static boolean shouldBlurClickGuiComponents() {

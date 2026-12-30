@@ -13,7 +13,9 @@ import vcore.utility.render.animation.AnimationUtility;
 public class Category extends AbstractCategory {
    private static final float MODULE_SPACING = 0.0F;
    private static final float MODULE_HEIGHT = 20.0F;
-   private static final int CAT_HEIGHT = 280;
+   private static final float HEADER_HEIGHT = 25.0F;
+   private static final float CONTENT_HEIGHT = 12 * MODULE_HEIGHT;
+   static final float PANEL_HEIGHT = HEADER_HEIGHT + CONTENT_HEIGHT + 5.0F;
    private final List<AbstractButton> buttons;
    private float scrollOffset = 0.0F;
    private float scrollTarget = 0.0F;
@@ -32,7 +34,7 @@ public class Category extends AbstractCategory {
 
    @Override
    public void setModuleOffset(float offset, int mouseX, int mouseY) {
-      if (Render2DEngine.isHovered(mouseX, mouseY, this.getX(), this.getY(), this.width, 280.0)) {
+      if (Render2DEngine.isHovered(mouseX, mouseY, this.getX(), this.getY(), this.width, this.height)) {
          this.scrollTarget -= offset;
       }
    }
@@ -40,12 +42,11 @@ public class Category extends AbstractCategory {
    @Override
    public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
       super.render(context, mouseX, mouseY, delta);
-      this.hovered = Render2DEngine.isHovered(mouseX, mouseY, this.x, this.y, this.width, 25.0);
-      this.setWidth(125.0F);
-      Render2DEngine.drawGuiBase(Render2DEngine.toPoseStack(context.pose()), this.getX(), this.getY(), this.width, this.isOpen() ? 280.0F : 25.0F, 12.0F, HudEditor.getBlurOpacity());
+      this.hovered = Render2DEngine.isHovered(mouseX, mouseY, this.x, this.y, this.width, HEADER_HEIGHT);
+      Render2DEngine.drawGuiBase(Render2DEngine.toPoseStack(context.pose()), this.getX(), this.getY(), this.width, this.isOpen() ? this.height : HEADER_HEIGHT, 12.0F, HudEditor.getBlurOpacity());
       FontRenderers.categories.drawCenteredString(context.pose(), this.getName(), this.getX() + this.width / 2.0F, this.getY() + 7.0F, -1);
       if (this.isOpen()) {
-         float maxScroll = (float)Math.max(0.0, this.getButtonsHeight() - 250.0);
+         float maxScroll = (float)Math.max(0.0, this.getButtonsHeight() - CONTENT_HEIGHT);
          if (this.scrollTarget < 0.0F) {
             this.scrollTarget = 0.0F;
          }
@@ -56,17 +57,18 @@ public class Category extends AbstractCategory {
 
          this.scrollOffset = AnimationUtility.fast(this.scrollOffset, this.scrollTarget, 10.0F);
          context.pose().pushMatrix();
-         Render2DEngine.addWindow(context, this.getX(), this.getY() + 25.0F, this.getX() + this.width, this.getY() + 280.0F - 5.0F);
-         float baseY = this.getY() + 25.0F - this.scrollOffset;
+         float contentTop = this.getY() + HEADER_HEIGHT;
+         Render2DEngine.addWindow(context, this.getX(), contentTop, this.getX() + this.width, contentTop + CONTENT_HEIGHT);
+         float baseY = contentTop - this.scrollOffset;
 
          for (AbstractButton button : this.buttons) {
             if (!(button instanceof ModuleButton mb && !SearchBar.matchesQuery(mb.module.getName()))) {
                button.setX(this.getX() + 4.0F);
                button.setWidth(this.width - 8.0F);
-               button.setHeight(20.0F);
+               button.setHeight(MODULE_HEIGHT);
                button.setY(baseY);
                if (button instanceof ModuleButton mb) {
-                  mb.setContentArea(this.getX(), this.getY() + 25.0F, this.width, 250.0F);
+                  mb.setContentArea(this.getX(), contentTop, this.width, CONTENT_HEIGHT);
                }
 
                button.render(context, mouseX, mouseY, delta);
@@ -82,8 +84,12 @@ public class Category extends AbstractCategory {
 
    @Override
    public void mouseClicked(int mouseX, int mouseY, int button) {
-      if (this.isOpen() && Render2DEngine.isHovered(mouseX, mouseY, this.getX(), this.getY() + 25.0F, this.width, 250.0)) {
-         this.buttons.forEach(b -> b.mouseClicked(mouseX, mouseY, button));
+      if (this.isOpen() && Render2DEngine.isHovered(mouseX, mouseY, this.getX(), this.getY() + HEADER_HEIGHT, this.width, CONTENT_HEIGHT)) {
+         for (AbstractButton entry : this.buttons) {
+            if (!(entry instanceof ModuleButton moduleButton) || SearchBar.matchesQuery(moduleButton.module.getName())) {
+               entry.mouseClicked(mouseX, mouseY, button);
+            }
+         }
       }
    }
 
@@ -146,14 +152,14 @@ public class Category extends AbstractCategory {
 
       for (AbstractButton button : this.buttons) {
          if (!(button instanceof ModuleButton mb && !SearchBar.matchesQuery(mb.module.getName()))) {
-            button.setHeight(20.0F);
+            button.setHeight(MODULE_HEIGHT);
             button.setTargetOffset(offsetY);
             button.setOffset(offsetY);
             if (button instanceof ModuleButton mbutton && mbutton.isOpen()) {
                offsetY += (float)mbutton.getTargetElementsHeight();
             }
 
-            offsetY += 20.0F;
+            offsetY += MODULE_HEIGHT;
          }
       }
    }
@@ -177,7 +183,7 @@ public class Category extends AbstractCategory {
    }
 
    public double getButtonsHeight() {
-      double height = 8.0;
+      double height = 0.0;
       int visible = 0;
 
       for (AbstractButton button : this.buttons) {
